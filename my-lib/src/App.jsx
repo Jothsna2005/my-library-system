@@ -1,34 +1,14 @@
 import React, { useState, useEffect } from "react";
+import axios from "axios";
 
+const API_URL = "http://localhost:5000"; // 🔗 Change when deployed
 const PENALTY_PER_DAY = 10;
 const BORROW_DAYS = 14;
-
-const DEFAULT_BOOKS = [
-  { id: 1, title: "Clean Code", author: "Robert C. Martin" },
-  { id: 2, title: "The Pragmatic Programmer", author: "Andrew Hunt" },
-  { id: 3, title: "Design Patterns", author: "Erich Gamma" },
-  { id: 4, title: "Eloquent JavaScript", author: "Marijn Haverbeke" },
-  { id: 5, title: "Refactoring", author: "Martin Fowler" },
-  { id: 6, title: "Effective Java", author: "Joshua Bloch" },
-  { id: 7, title: "You Don’t Know JS", author: "Kyle Simpson" },
-  { id: 8, title: "Operating System Concepts", author: "Silberschatz" },
-  { id: 9, title: "Computer Networks", author: "Tanenbaum" },
-  { id: 10, title: "Cracking the Coding Interview", author: "Gayle McDowell" },
-  { id: 11, title: "Database System Concepts", author: "Abraham Silberschatz" },
-  { id: 12, title: "Artificial Intelligence", author: "Stuart Russell" },
-  { id: 13, title: "The Mythical Man-Month", author: "Frederick Brooks" },
-  { id: 14, title: "Head First Design Patterns", author: "Eric Freeman" },
-  { id: 15, title: "Introduction to Algorithms", author: "Cormen" },
-  { id: 16, title: "JavaScript: The Good Parts", author: "Douglas Crockford" },
-  { id: 17, title: "Domain-Driven Design", author: "Eric Evans" },
-  { id: 18, title: "The Clean Coder", author: "Robert C. Martin" },
-  { id: 19, title: "Code Complete", author: "Steve McConnell" },
-  { id: 20, title: "Programming Pearls", author: "Jon Bentley" },
-];
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
 }
+
 function addDaysISO(dateISO, days) {
   const d = new Date(dateISO);
   d.setDate(d.getDate() + days);
@@ -37,59 +17,81 @@ function addDaysISO(dateISO, days) {
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [books, setBooks] = useState([]);
   const [borrowed, setBorrowed] = useState([]);
   const [selectedTitle, setSelectedTitle] = useState("");
 
+  // Load books from backend
   useEffect(() => {
-    const savedBorrows = JSON.parse(localStorage.getItem("borrows")) || [];
-    setBorrowed(savedBorrows);
+    const fetchBooks = async () => {
+      try {
+        const res = await axios.get(`${API_URL}/books`);
+        setBooks(res.data);
+      } catch (err) {
+        console.error("Error fetching books:", err);
+        alert("Failed to load books from backend");
+      }
+    };
+    fetchBooks();
   }, []);
 
+  // Load borrowed books for current user
   useEffect(() => {
-    localStorage.setItem("borrows", JSON.stringify(borrowed));
-  }, [borrowed]);
+    const fetchBorrowed = async () => {
+      if (!user) return;
+      try {
+        const res = await axios.get(`${API_URL}/borrowed?email=${user.email}`);
+        setBorrowed(res.data);
+      } catch (err) {
+        console.error("Error fetching borrowed books:", err);
+      }
+    };
+    fetchBorrowed();
+  }, [user]);
 
   const handleLogin = (email, pass) => {
-    if (!email || !pass) return alert("Please enter both email and password!");
     setUser({ email });
   };
 
-  const handleLogout = () => setUser(null);
-
-  const handleBorrow = () => {
-    if (!selectedTitle) return alert("Please choose a book title!");
-    const book = DEFAULT_BOOKS.find((b) => b.title === selectedTitle);
-    if (!book) return;
-    const already = borrowed.find((r) => r.bookId === book.id && !r.returnDate);
-    if (already) return alert("You already borrowed this book!");
-
-    const borrowDate = todayISO();
-    const dueDate = addDaysISO(borrowDate, BORROW_DAYS);
-    const record = {
-      id: Date.now(),
-      bookId: book.id,
-      title: book.title,
-      borrowDate,
-      dueDate,
-      returnDate: null,
-      penalty: 0,
-    };
-    setBorrowed([record, ...borrowed]);
-    alert(`Borrowed "${book.title}" successfully! Due on ${dueDate}`);
+  const handleLogout = () => {
+    setUser(null);
+    setBorrowed([]);
   };
 
-  const handleReturn = (id) => {
-    const updated = borrowed.map((r) => {
-      if (r.id === id && !r.returnDate) {
-        const today = todayISO();
-        const diff =
-          (new Date(today) - new Date(r.dueDate)) / (1000 * 60 * 60 * 24);
-        const penalty = diff > 0 ? diff * PENALTY_PER_DAY : 0;
-        return { ...r, returnDate: today, penalty };
-      }
-      return r;
-    });
-    setBorrowed(updated);
+  // Borrow a book
+  const handleBorrow = async () => {
+    if (!selectedTitle) return alert("Please choose a book title!");
+    const book = books.find((b) => b.title === selectedTitle);
+    if (!book) return alert("Book not found!");
+
+    try {
+      const res = await axios.post(`${API_URL}/borrow`, {
+        userEmail: user.email,
+        bookId: book._id,
+        borrowDate: todayISO(),
+        dueDate: addDaysISO(todayISO(), BORROW_DAYS),
+      });
+
+      alert(res.data.message || "Book borrowed successfully!");
+      setBorrowed((prev) => [res.data.borrow, ...prev]);
+    } catch (err) {
+      console.error("Error borrowing book:", err);
+      alert("Failed to borrow book");
+    }
+  };
+
+  // Return a book
+  const handleReturn = async (recordId) => {
+    try {
+      const res = await axios.put(`${API_URL}/return/${recordId}`);
+      alert(res.data.message || "Book returned successfully!");
+      setBorrowed((prev) =>
+        prev.map((r) => (r._id === recordId ? res.data.record : r))
+      );
+    } catch (err) {
+      console.error("Error returning book:", err);
+      alert("Failed to return book");
+    }
   };
 
   if (!user) return <Login onLogin={handleLogin} />;
@@ -109,8 +111,8 @@ export default function App() {
         style={{ width: 300, padding: 6, marginRight: 10 }}
       >
         <option value="">-- Select Book Title --</option>
-        {DEFAULT_BOOKS.map((b) => (
-          <option key={b.id} value={b.title}>
+        {books.map((b) => (
+          <option key={b._id} value={b.title}>
             {b.title} — {b.author}
           </option>
         ))}
@@ -122,7 +124,7 @@ export default function App() {
         {borrowed.length === 0 && <p>No borrowed books yet.</p>}
         {borrowed.map((r) => (
           <div
-            key={r.id}
+            key={r._id}
             style={{
               borderBottom: "1px solid #eee",
               padding: 6,
@@ -140,7 +142,7 @@ export default function App() {
               )}
             </div>
             {!r.returnDate && (
-              <button onClick={() => handleReturn(r.id)}>Return</button>
+              <button onClick={() => handleReturn(r._id)}>Return</button>
             )}
           </div>
         ))}
@@ -149,13 +151,38 @@ export default function App() {
   );
 }
 
+// ---------------- LOGIN COMPONENT ----------------
+
 function Login({ onLogin }) {
   const [email, setEmail] = useState("");
   const [pass, setPass] = useState("");
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    onLogin(email, pass);
+    if (!email || !pass) return alert("Enter both email and password");
+
+    try {
+      const res = await axios.post(`${API_URL}/login`, {
+        email,
+        password: pass,
+      });
+      alert(res.data.message);
+      onLogin(email, pass);
+    } catch (err) {
+      if (err.response && err.response.data.message === "❌ User not found") {
+        if (window.confirm("User not found. Register new account?")) {
+          const reg = await axios.post(`${API_URL}/register`, {
+            email,
+            password: pass,
+          });
+          alert(reg.data.message);
+          onLogin(email, pass);
+        }
+      } else {
+        alert("Login failed!");
+        console.error(err);
+      }
+    }
   };
 
   return (
@@ -168,28 +195,36 @@ function Login({ onLogin }) {
         borderRadius: 8,
       }}
     >
-      <h2>Login</h2>
+      <h2>Login / Register</h2>
       <form onSubmit={submit}>
         <input
           type="email"
           placeholder="Enter your email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          style={{ width: "100%", marginBottom: 10 }}
+          style={{ width: "100%", marginBottom: 10, padding: 8 }}
         />
         <input
           type="password"
           placeholder="Enter password"
           value={pass}
           onChange={(e) => setPass(e.target.value)}
-          style={{ width: "100%", marginBottom: 10 }}
+          style={{ width: "100%", marginBottom: 10, padding: 8 }}
         />
-        <button type="submit" style={{ width: "100%" }}>
-          Login
+        <button
+          type="submit"
+          style={{
+            width: "100%",
+            padding: 10,
+            backgroundColor: "#4CAF50",
+            color: "white",
+            border: "none",
+            cursor: "pointer",
+          }}
+        >
+          Sign In / Register
         </button>
       </form>
-      <p style={{ color: "#666", fontSize: 13, marginTop: 10 }}>
-      </p>
     </div>
   );
 }
